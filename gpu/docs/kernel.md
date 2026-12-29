@@ -8,10 +8,13 @@ Tsonic, JavaScript and Mojo edges. Paths are relative to `src`.
 
 | Files | Owner | Imports within the package |
 | --- | --- | --- |
-| `device.ts`, `device.rules.json`, `device.mojo` | At, Wave, Cells and their native operations | shape, buffer, memory, atomics, cooperate |
+| `device.mojo` | Frozen device instructions for the common declarations | shape, memory, atomics, cooperate |
 | `atomics.mojo` | Atomic updates | none |
 | `cooperate.mojo` | Wave and group operations | memory |
-| `math.ts`, `math.rules.json`, `math.mojo`, `math.mjs` | gpu:math | none |
+| `math.ts` | gpu:math | scalar |
+| `scalar.ts`, `scalar.js.ts`, `scalar.mojo.ts` | Scalar signatures and target adapters | math.mojo, scalar-host |
+| `math.mojo` | Mojo scalar operations | none |
+| `scalar-host.js`, `scalar-host.d.ts` | JavaScript scalar operations | none |
 | `small.ts` | Float8 and Int4x2 | none |
 
 ## Positions
@@ -46,8 +49,8 @@ CDNA3 and CDNA4.
 
 ## Reading and writing
 
-`src/device.ts` declares positions, access and synchronization, with
-`src/device.rules.json` giving the role of each device operation. The
+`common/src/gpu/device.ts` declares positions, access and synchronization.
+Its native attributes give each device operation its role. The
 compiler checks uses of the same buffer and the launch compares captured
 views before submission. A buffer argument to a device operation reaches
 Mojo as `View[T]`, a pointer to the allocation in global device memory
@@ -191,12 +194,14 @@ precision operation and rounds the answer back to the input format.
 
 | Operations | Native body |
 | --- | --- |
-| `sqrt`, `rsqrt`, `exp`, `exp2`, `log`, `log2`, `log10`, `sin`, `cos`, `tanh`, `pow` | `src/math.mojo` calls `std.math`. On Nvidia devices Float32 `tanh` uses the equivalent negative-exponent `expm1` form. It handles small arguments without subtracting nearly equal values and runs on devices without the PTX `tanh` instruction. `src/math.mjs` calls JavaScript Math with reciprocal square root and base-two exponential expressed using square root and power. |
+| `sqrt`, `rsqrt`, `exp`, `exp2`, `log`, `log2`, `log10`, `sin`, `cos`, `tanh`, `pow` | `src/math.mojo` calls `std.math`. On Nvidia devices Float32 `tanh` uses the equivalent negative-exponent `expm1` form. It handles small arguments without subtracting nearly equal values and runs on devices without the PTX `tanh` instruction. `src/scalar-host.js` calls JavaScript Math with reciprocal square root and base-two exponential expressed using square root and power. |
 | `floor`, `ceil`, `trunc`, `fma` | The same. Mojo has fused multiply-add. JavaScript computes the product and the sum with the ordinary number operations. |
 | `abs`, `min`, `max` | Ordinary numeric operations of Tsonic, also for the eight integer types. The signed minimum wraps under negation. A NaN input propagates. Equal inputs to min and max give the first. |
 
-The private declarations and `src/math.rules.json` pair every operation
-with the format of the result. The JavaScript single precision functions
+The internal module `src/scalar.ts` pairs each operation with its result
+format. The target files explicitly import the native operations. The
+Mojo reader must establish the device and thread guarantees below.
+The JavaScript single precision functions
 round with Math.fround. There are no heap values, hidden failures or
 retained inputs. Each operation is callable on any thread and uniform
 for the same arguments. Domain errors such as a negative square root
@@ -222,12 +227,12 @@ ties, signed zero, saturation and both signed nibbles.
 
 ## Vectors
 
-`gpu:core` exports `Vector<T, N>` and `Mask<N>` from
+Import `Vector<T, N>` and `Mask<N>` from
 [the SIMD package](../../simd/docs/design.md). A GPU buffer accepts
 the same values as a processor. Both are plain and implicitly copyable.
 Only the host operations on slices are unavailable in a device function.
 
-`test/kernel/vectors.ts` imports the same type from both packages. It checks arrays and repeated values, arithmetic,
+`test/kernel/vectors.ts` uses one type throughout. It checks arrays and repeated values, arithmetic,
 dot, reductions, comparisons, selection, conversions, and a width that
 is not a power of two. It also transfers a vector as an element of a
 device buffer and uses a reduction from the kernel.
@@ -238,3 +243,91 @@ device buffer and uses a reduction from the kernel.
 | --- | --- |
 | `test/kernel/conversion.ts` | Conversion failures, checked arithmetic, excessive shifts, corresponding host errors and a clean launch after a bad one |
 | `test/kernel/slices.ts` | Slice endpoints, split bounds, inverted ranges and corresponding host errors |
+
+## Device algorithms in common
+
+Keep the existing outside At, Wave and Cells identities. Preserve the
+gpu.at field order, feature checks, uniform fields, devicePlace and
+barrier facts at each public call. Use ordinary functions below those
+entries in common/src/gpu. Pass the original place through checked
+selection. Attribute failures to that place. No source constructor for
+At and no duplicate position record.
+
+* Position uses x first. Use the logical extent to test all three
+  coordinates before entering the kernel. The physical thread index
+  and count use the group dimensions. Derive lane and wave from the
+  actual uniform width. Reject up before unsigned subtraction. Bound
+  down before addition. Test membership before shifting a bit.
+* Vote once to capture the participants. Pass that same mask to every
+  physical shuffle. Every participating lane executes the shuffle even
+  if its requested source is invalid. In that case read self, record
+  code 4 at the original call and return zero. A join folds set bits
+  in increasing order using the caller's concrete function. Sparse
+  scans add only earlier lanes. For a contiguous low prefix double
+  the stride up to the physical width, combining previous then current.
+  A scan reads the preceding prefix or zero. A reduction broadcasts
+  the last active lane. Keep the input number type throughout.
+* A group gets typed scratch for its own site. Store one subtotal per
+  wave including the partial last wave. After the first barrier the
+  first wave combines those entries. After the second, every thread
+  reads its wave result. All reach a third barrier before reuse.
+  For an exclusive scan add the prior wave total to the local prefix.
+  For broadcast, write every thread, synchronize, select the source
+  or record the original error and synchronize again. Keep both
+  barriers even for a bad thread. Use at most 32 subtotals or 1024
+  broadcast cells. Do not require a public wave feature for a group.
+* Arithmetic, predicates and bounds belong to these source functions.
+  Only actual register reads, masked ballot and shuffle, bit counts,
+  representation access, per-site storage, atomic fault recording,
+  synchronization and selected native math require device bindings.
+
+Check both widths, partial and sparse participation, lane 63, signed
+and unsigned wrap, argument order, noncommutative joins, every
+barrier on invalid selection, caller site identity and two simultaneous
+scratch sites. Retain current physical bindings until selected device
+calls pass the same cases.
+
+### Device access and single precision tanh
+
+Use the count of the actual view or room. Check index < count once
+before an address, load, update or store. A bad access records code 1
+at the original site. A failed read or update returns the zero of the
+selected representation. A failed set or store makes no write. Keep
+unchecked loadAt and storeAt private to the proven branch or an
+explicit unsafe caller. The hardware supplies the physical operation
+and the representation zero. Keep full width unsigned indices.
+
+Reuse the existing numeric min and max bodies for comparisons with
+the same semantics. Use direct numeric sum and integer and/or at the
+selected width. Preserve the order of each combine. On NVIDIA only,
+the float32 tanh body returns either signed zero unchanged. Otherwise
+evaluate m = expm1(-2 * abs(x)) once at float32 precision. Divide m
+for a negative input or its negation otherwise by 2 + m. The binding
+selects the device variant. Keep the other native tanh calls and the
+single fused operation for fma. Check both zero signs, small arguments,
+infinities, NaN and the saturation tails against the original formula.
+
+### Inputs to the ordinary device functions
+
+In common/src/gpu use position for coordinates and lane selection,
+cooperate for masked wave operations, group for the group phases,
+access for the bounds decision and math for the single precision
+NVIDIA formula. Keep this separation below the existing public entries.
+
+Only the selected binding has the view's count, the site's allocation,
+the note and the address operations together. Give the ordinary
+functions typed operations for reads, writes and atomics on that
+specific storage. Calling a free function with an invented count
+must never give unchecked access to arbitrary Cells. No ordinary
+helper grants this authority. Use the original physical width and
+one ballot before lane selection. Get first and last participants
+from trailing and leading zeros of the nonempty 64-bit mask.
+A single lane has its own value as the first. Never shift by 64.
+The ordered join calls its combine in increasing lane order.
+
+On NVIDIA the selected MAX 26.8 device implementation refuses
+sin(float64) and cos(float64). Report the operation, precision
+and target at the requesting call before emitting an unusable
+kernel. Do not change precision or synthesize a formula. This
+restriction concerns the two device bindings alone. Retain both
+ordinary overloads, other targets and the host calls.

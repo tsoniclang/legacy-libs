@@ -12,11 +12,6 @@ a plain loop. The tests report vector timings without a JavaScript speed limit.
 npm install @tsonic/simd
 ```
 
-After installing the npm package, complete the native setup for your target.
-
-- [C#](https://github.com/tsoniclang/tsonic/blob/main/docs/handbook/csharp/libraries.md) requires `dotnet add reference node_modules/@tsonic/simd/simd.csproj` and `dotnet restore`.
-- [Rust](https://github.com/tsoniclang/tsonic/blob/main/docs/handbook/rust/libraries.md) requires `cargo add --path node_modules/@tsonic/simd` and `cargo fetch`.
-
 The element type and lane count are part of the type. A load takes a
 snapshot. The offset counts elements relative to the input slice.
 
@@ -40,7 +35,7 @@ return masks. `a.choose(mask, b)` keeps the lanes of `a` with a true mask.
 `sum` and `dot` accumulate in increasing lane order. `min` and `max` need
 a nonempty vector. `cast<T>` applies the ordinary conversion to every lane.
 
-The GPU package re-exports these same types in `gpu:core`. A program using
+Use the same import in a GPU kernel. A program using
 only this package needs no GPU or MAX.
 
 [Vectors on the CPU](https://github.com/tsoniclang/tsonic/blob/main/docs/handbook/collections/simd.md).

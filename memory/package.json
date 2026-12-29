@@ -10,6 +10,11 @@
     },
     "publishConfig": { "access": "public" },
     "type": "module",
-    "files": ["src", "Cargo.toml", "tsonic.json", "pixi.toml", "memory.csproj"],
-    "scripts": { "test": "node test/run.mjs" }
+    "files": ["src", "tsonic.json"],
+    "dependencies": { "@tsonic/common": "0.3.0" },
+    "scripts": {
+        "check:native": "node ../test/architecture/native-files.test.mjs",
+        "prepublishOnly": "node ../test/architecture/native-files.test.mjs --publish",
+        "test": "node ../test/architecture/native-files.test.mjs && node test/run.mjs"
+    }
 }

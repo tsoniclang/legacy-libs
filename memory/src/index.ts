@@ -1,12 +1,15 @@
-declare function listMemory<T extends Plain>(count: uint32, kind: uint8): T[];
-declare function arrayMemory<T extends Plain, N extends comptime<uint32>>(count: uint32, kind: uint8): T[N];
+import { attr, native } from "lang:attributes";
+import { Plain } from "lang:capabilities";
+import { unsafe } from "lang:unsafe";
+import { comptime } from "lang:comptime";
+import { listMemory, arrayMemory } from "common:memory";
 
+attr(native({ requires: { text: "Write all elements before reading, copying, exposing or relocating the list." } }));
 export function unfilled<T extends Plain>(count: uint32): T[] {
-    const kind: uint8 = comptime(is<T>(uint8(0))) ? 1 : 0;
-    return unsafe(() => listMemory<T>(count, kind));
+    return unsafe(() => listMemory<T>(count));
 }
 
+attr(native({ requires: { text: "Write all elements before reading, copying or exposing the array." } }));
 export function unfilledArray<T extends Plain, N extends comptime<uint32>>(): T[N] {
-    const kind: uint8 = comptime(is<T>(uint8(0))) ? 1 : comptime(is<T>(float16(0))) ? 2 : 0;
-    return unsafe(() => arrayMemory<T, N>(N, kind));
+    return unsafe(() => arrayMemory<T, N>());
 }

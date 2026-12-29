@@ -7,11 +7,6 @@ Use Node 26.13.1 or later in the 26 series on Linux x64 with glibc 2.38 or later
 [Tsonic 0.3.0](https://github.com/tsoniclang/tsonic/blob/main/docs/handbook/reference/targets.md#which-features-can-i-use) supports `@tsonic/pointers` on Mojo, C# and Rust.
 An import on JavaScript fails during package resolution.
 
-After installing the npm package, complete the native setup for your target.
-
-- [C#](https://github.com/tsoniclang/tsonic/blob/main/docs/handbook/csharp/libraries.md) requires `dotnet add reference node_modules/@tsonic/pointers/pointers.csproj` and `dotnet restore`.
-- [Rust](https://github.com/tsoniclang/tsonic/blob/main/docs/handbook/rust/libraries.md) requires `cargo add --path node_modules/@tsonic/pointers` and `cargo fetch`.
-
 ## Addresses
 
 ```ts
@@ -44,8 +39,8 @@ export function example(): uint32 {
     const heap = new Heap<uint32>();
     let values = unsafe(() => new AllocatedList<uint32, Heap<uint32>>(heap));
     values.reserve(8);
-    values.add(20);
-    values.add(21);
+    values.push(20);
+    values.push(21);
     let tail: mut<Slice<uint32>> = values.slice(1);
     tail[0] += 1;
     const first = values.slice()[0];

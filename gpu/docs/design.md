@@ -9,11 +9,11 @@ never owns host storage and never unwinds. This package owns the device
 operations, all feature and launch checks, queue order and resource lifetime.
 The [kernel side](kernel.md) describes the operations of a thread.
 
-The npm dependency `@tsonic/simd` supplies the vector and mask re-exports of `gpu:core`.
+Vector clients depend on `@tsonic/simd` directly. The host and kernel use the same declarations.
 The npm package installs `src`, `tsonic.json` and `pixi.toml`. Both targets
 read the same `gpu:` modules, declaration rules and private module list.
-The Mojo target checks the native dependencies against the project
-environment and compiles the package's Mojo files in place.
+The Mojo target checks the selected device dependencies against the
+project environment. Neither compiler selects operations by package.
 The source roots are `core.ts`,
 `math.ts` and `algorithms.ts`. Every other module is internal. A project that
 uses this package on Mojo uses max-core 26.8.0 and mojo-compiler 1.3.0. The compiler has no
@@ -21,25 +21,29 @@ package-name test. A JavaScript application needs neither MAX nor a GPU
 driver. Its discovery returns no devices. CPU math and vectors remain
 available. There is no JavaScript execution path for a kernel.
 
-Paths in the following table are relative to `src`. External declarations
-share their stem with their `.rules.json`, `.mojo` and `.mjs` companions.
-`__init__.mojo` makes this a Mojo package. Grid dimensions, launch,
-allocation and copies have a single implementation each. No per-algorithm
-device primitive exists.
+## 1. Division of work
 
-| Files | Owner | Imports within the package |
-| --- | --- | --- |
-| `core.ts` | gpu:core exports, device discovery, Gpu and Queue | buffer, device, memory, native, schedule, shape, small, transfer |
-| `shape.ts`, `shape.rules.json`, `shape.mojo`, `shape.mjs` | Triple, Grid, line, plane, space, native launch shape | none |
-| `memory.ts`, `memory.rules.json`, `memory.mojo`, `memory.mjs` | NativeQueue, NativeBuffer, NativeRoom, Note, typed device views, basic copies and waits | shape |
-| `buffer.ts` | Buffer, Room and their checked host operations | memory, transfer |
-| `transfer.ts`, `transfer.rules.json`, `transfer.mojo`, `transfer.mjs` | filling, device copies and pinned Staging | memory |
-| `native.ts`, `native.rules.json`, `native.mojo`, `native.mjs` | kernel input boundary, launch, access and feature requirements | shape, memory, device |
-| `schedule.ts`, `schedule.rules.json`, `schedule.mojo`, `schedule.mjs` | marks, queue dependencies, capture and replay | memory |
-| `algorithms.ts` | gpu:algorithms exports | algorithms/linear, algorithms/order, algorithms/matrix |
-| `algorithms/linear.ts` | map, zip, reduce, sum, min, max, scan | core, math, memory |
-| `algorithms/order.ts` | filter, sort | core, algorithms/linear |
-| `algorithms/matrix.ts` | Grid2, Grid3, multiply, transpose | core, algorithms/linear |
+Parts 16 §5 and 25 apply. The public roots live in `gpu/src`. Use ordinary
+Tsonic for operations shared by JavaScript and Mojo. Only common imports
+platform operations. A hardware operation needs an actual consuming
+call and a typed contract. A writer operation needs a checked declaration
+available to any library. Package names and source paths convey no facts.
+
+| Responsibility | Tsonic | Device or system | Compiler |
+| --- | --- | --- | --- |
+| core, shape | Read-only triples, explicit and automatic shapes, limits, checked range products, empty work | Adapter limits | None |
+| native | Supply the checked grid and kernel | Submit a concrete closure | Check part 25, bind the kernel input and encode the closed captures |
+| device, atomics, cooperate | Preserve At, Wave and Cells, active lanes and error policy | Indices, fences, barriers, address spaces, atomics and subgroup operations | Project device views, per-site shared storage, place IDs and checked access |
+| memory, buffer | Queue and allocation owners, bounds, parts, operation order, completion and error delivery | Discovery, allocation, stream dependencies, events, error slot | Device element layout and capture projection |
+| transfer | Counts, ownership, overlapping copy and staging policy | Pinned storage, fills, byte copies and completion | Carry closed element layout |
+| schedule | Marks, recording lifetime, replay order and failure cleanup | Event, timestamp and graph operations | None |
+| math, small | Numeric operations, narrow conversions and small scalar formats | Machine math at required precision | Check ordinary device reach |
+| algorithms | All operations over the same public interface | None added | None added |
+
+No manually written native library is required for a source operation.
+Preserve the standalone controls and the distinct target limits. Where a
+required device facility lacks an approved safe form, leave that binding
+open. No fallback to CPU kernel execution or silent loss of acceleration.
 
 The device page owns the inventories for device and math.
 `README.md` gives installation and an example. The structure check enforces
@@ -48,7 +52,7 @@ per folder, with a companion set counted once. The six coordinates of the
 public `space` constructor describe its prescribed signature. No private
 routine needs this exception.
 
-## Devices, shapes and launches
+## 2. Devices, shapes and launches
 
 `await Gpu.first()` returns one usable device or null. `await Gpu.all()`
 returns the usable devices in adapter order. An absent driver or a machine
@@ -74,16 +78,39 @@ thread reaches the body, including its barriers and reductions. A prime
 length can require one thread on that axis. Explicit grids also use all
 threads. At counts x fastest, then y, then z.
 
-In `native.ts` the kernel is the last parameter of each launch. The rules
-say `accepts: kernel` and `calls: [during, repeated]`. The compiler supplies
-a concrete value conforming to `Kernel(Movable)` with
-`submit(self, mut plan: Launch) raises`. No function object is copied to
-the card. At submission, generated code gives the plan each requirement,
+Use `shape.ts` for the two immutable values and their factories. No
+factory reads device limits. `launch.ts` owns checked geometry. Reject
+a zero explicit dimension. For each positive pair check the first
+factor against the unsigned 32-bit maximum divided by the second
+before multiplying. Check both the three-dimensional thread count
+and the total thread count by this rule. Compare each axis to its
+limit and check the combined threads per group. For an automatic
+grid, reserve the largest exact divisor on x, then y, then z within
+the remaining thread budget. Stop before any division on zero work.
+Use one validation path for the resulting and explicit grids.
+
+`Gpu.each` and `Gpu.eachPlane` select unit extents and delegate to
+`Gpu.eachSpace`. All nonempty paths reach `Gpu.run` and the single
+`run(queue, grid, kernel)` declaration of `native.ts`. Its final input
+declares `accepts: kernel` and `calls: [during, repeated]`. The writer
+can reconstruct each extent by multiplying the two validated axes.
+Use the checked `gpu.launch` fact for that bodyless declaration.
+Use `gpu.at` on the device value At in `common/src/gpu/device.ts`. Keep all
+existing device roles on members and validate the nominal identities.
+Every library can declare these roles. The two triple fields of Grid
+and the three unsigned coordinates of Triple are ordinary immutable
+Tsonic values. A public constructor supplies data only. The caller
+cannot construct an At or bypass validation by constructing a Grid.
+
+Kernel, note, encode and submit are internal steps of a single verified
+launch. Neither a raw encoded view nor a capture mode can enter through
+a source argument. The compiler supplies the concrete call. No function
+object is copied to the card. At submission, generated code gives the plan each requirement,
 each source place, and each native capture through `encode(value, mode)`
 in capture order. The encoded native type exposes `DeviceType`,
 `View[T]` for a buffer and `Room[T]` for a dynamic room.
 `Launch.has(name)` queries the selected queue. `Launch.require(name)`
-reports the missing feature before enqueue. Only the package maps a host handle to a typed view or
+reports the missing feature before enqueue. Only the checked bridge maps a host handle to a typed view or
 shared-memory offset. Values are copied then. Modes distinguish a read
 view from a write and unrestricted cell access. An active dynamic room uses the cells mode (three).
 A run-time choice of buffers lists both possible sources, including through a helper. A capture in mode zero
@@ -102,7 +129,226 @@ arrays and unions in register-passable words for this closure. `Launch.enqueue` 
 MAX `enqueue_closure` on the selected stream. This operation returns
 without waiting for execution. No host closure reference survives enqueue.
 
-## Memory, ordering and errors
+## 3. Queue ownership and transfer decisions
+
+`gpu/src/core.ts` re-exports the host API from `common:gpu/core` and the
+two vector types from the SIMD package. The small numeric formats stay
+local. The shape, launch, device and native declarations travel with the
+host API. Keep algorithms public and move their choice of legal tile width
+next to the capacity query. Depend on the selected `platform:gpu` only
+from common. The platform has no import of the public or common API.
+
+| Tsonic owner in common/src/gpu | Decisions | Machine operations in platform:gpu |
+| --- | --- | --- |
+| core and memory | First or all adapters, fresh streams, public limits, feature names, tile width and queue policy | Device count, stream creation, physical properties, peer capability, closed layout capacity |
+| buffer | Range, count, home queue, bounds before transfers, ordered reads and writes, immutable subranges | Allocation, part, pinned transfer and element fill |
+| transfer | Same-range no-op, overlaps, explicit stream order, peers, host fallback and staging ownership | Device copy and pinned storage, issue, detach, load and store |
+| schedule | Check recording state, mark intervals and graph dependencies. Invoke the user's callback once. | Record an event, wait on it, obtain a timestamp, capture a graph with the MAX builder and replay the graph |
+| completion | Move a pending observation to a worker, wait for that event and deliver the first device error with its original place | Claim the disjoint pending snapshots through the selected event. Synchronize and read completed bytes. |
+
+Query device count once per search. JavaScript returns zero. It never
+constructs a queue. Mojo uses zero for absence and preserves a failure on
+an available adapter. Open only device zero for first. New queues use
+the selected physical id. A caller cannot manufacture an owning device
+handle from that number. Use opaque handles for stream, allocation,
+staging storage, event and graph. Keep them local to the program thread.
+Only a claimed completion with owned storage may enter a blocking worker.
+
+One stream has one identity. Its device number remains available for
+same-device checks. Derive capability names from the driver family,
+CUDA major version and AMD architecture. Only a real peer query decides
+reachability. Unknown names are false. A graph retains the streams,
+allocations and immutable upload snapshots used during recording. A
+borrowed callback cannot escape the synchronous builder. A failed
+builder must restore its prior recording state and rethrow the original
+failure before the queue is reused.
+
+A native view keeps its allocation identity, home, start and count.
+Keep the encoding role on that view alone. Its home and storage stay on
+the host during capture. An empty view never computes an address.
+Validate ranges by subtraction before forming an absolute offset.
+Reject unequal counts before any transfer. For two views of one allocation
+compare the difference of the starts with their equal count to detect
+overlap without an overflowing end. For overlap allocate one device
+temporary, copy into it and then out. Distinct streams wait only for the
+required work. A cross-device pinned fallback orders the destination
+after the first copy and the source after the second. A direct copy
+keeps its source alive through completion. A recording accepts only
+same-queue transfers. A staged write retains the pin at issue, so a
+subsequent store detaches just that owner's storage when necessary.
+
+Record the event before starting a worker wait. Keep ordered fault
+snapshots through the claimed event and leave later snapshots for the
+next observation. A dropped waiter must leave the worker in charge of
+the event and its storage. Neither a borrowed address nor a queue handle
+enters the worker. Deliver a read into the same owned list or pinned
+owner only after completion. Reject backwards timestamps and mismatched
+devices. For replay on a different stream of the same device preserve
+both prior fault slots, order the original stream after the caller,
+submit on the original stream and order the caller after it. Transfer the
+new fault slot and places to the caller before clearing the original slot.
+
+The typed operations in `common/contracts/gpu.json` each require a real
+consumer. Only the two keys in §2 use the kernel protocol. All other
+foreign declarations need an ordinary checked link to a real device
+facility. Use no fallback implementation for an unresolved operation.
+No JavaScript CPU kernel, address cast or handwritten replacement is
+permitted. See the memory, ordering and test cases below.
+
+### 3.1 Shared host modules and device requests
+
+Use one implementation in common/src/gpu. Move shape, launch, device and
+native with the attributed declarations that give At and run their checked
+roles. Leave the numeric formats and algorithm implementations at the
+package surface. Pin common at the same version as the SIMD package.
+No package path chooses a launch, an intrinsic or a layout.
+
+* In core.ts construct Gpu only with a native queue. memory.ts calls
+  deviceCount once per search, opens the selected indices and requests
+  the adapter properties. Present the group and thread dimensions as
+  immutable triples. Map the driver family, architecture and compute
+  capability to features in common. Test reach by querying each other
+  adapter from this device. Use the queue's id to open a fresh stream.
+  Choose a power of two through 128 limited by the physical x axis,
+  threads per group and the typed shared capacity. Fall back to a pair
+  when capacity is zero. The algorithm calls this choice directly.
+* The platform supplies opaque queue, encoded view and dynamic room
+  identities. The view exposes count, absolute start, allocation identity
+  and home for host use. Only the layout projection reads their addresses.
+  buffer.ts forwards subranges after checking both bounds. Zero only new
+  empty buffers. Upload an immutable snapshot for an initialized buffer.
+  Reject a different device before a queue write and reject crossing a
+  recording stream. Do not add an implicit wait to a user-selected write.
+* transfer.ts owns the equal-count check and the same, overlapping, local,
+  direct peer and pinned routes. Compare allocation identities before
+  comparing starts. No address operation for zero bytes. A foreign stream
+  retains its source at submission. Its home orders release after the last
+  use. Select a single temporary for overlap. For the pinned route issue
+  the source read, order the destination, issue the destination write and
+  order the source. The transfer owns every submitted pin even on a later
+  failure. A public staging owner has one home and one capacity. Copy an
+  issued pin before a store. Validate a staging read before submission.
+* completion.ts takes a checkpoint after a read or preceding work.
+  Claim its snapshots once at submission. Move only the owned claim to
+  blocking. The wait synchronizes this one event, even if delivery is
+  abandoned. Map the first nonzero code and the corresponding source
+  place in common. Deliver the list, existing destination or pin after
+  success. A submitted copy owns its pin until safe even if recording
+  the event fails. No worker writes through a loan.
+* schedule.ts owns the mark, timing, graph and replay decisions. A mark
+  retains the queue and its event. Reject other devices and missing
+  clocks before taking both observations for an interval. Take both
+  before waiting and observe both completions in order. A failed first
+  wait must still retire the second claim. The device builder installs
+  its borrowed recording context for one synchronous callback and restores
+  it on both exits. No extra recording flag in common. Check recording
+  and device before replay. For a second queue checkpoint each stream
+  without claiming prior faults. Order the graph stream after the caller,
+  replay, order the caller after the graph, transfer the slot and its
+  places, then order the graph stream after that transfer before reset.
+
+common/contracts/gpu.json identifies each target request at its actual
+call. The target owns MAX storage, streams, physical attribute reads,
+layout projection, device events, graph capture, launch bindings and
+device instructions. Program handles stay on the submitting thread.
+Record a missing binding as open until the ordinary projection can
+express it. No unchecked cast or new runtime key. Device absence gives
+zero adapters. A driver error after discovery reports the actual failure.
+
+Check the demand links and compile the complete host group together.
+Exercise zero devices, feature choices, limits, nested views, overlap,
+staging mutation, queue order, graph failure, replay and ordered errors.
+Keep hardware checks separate from source and CPU-only checks.
+
+### 3.2 Public entry and installation
+
+Keep core, math and algorithms as the only public entries. Core
+re-exports the shared host and kernel API once. Linear reduction
+passes its limits and encoded view to common:gpu/memory.tileSize.
+Pin common and install it with the selected platform and SIMD in the
+isolated fixture. Copy each public package's own license. A private
+workspace package uses the repository license where it has none of its
+own. The common source bundle includes the RFC 7932 notice for its data.
+A missing license or notice is an installation error. Remove the superseded declarations and JavaScript
+unavailability shims. No second set of callable device APIs remains.
+
+Keep the exact inventory and import checks active. The MAX operations
+in §3.4 require checked target projection and independent review before
+release.
+
+| Files | Owner | Imports within the package |
+| --- | --- | --- |
+| `core.ts` | Re-exports of the shared API and numeric types | small |
+| `algorithms.ts` | Algorithm exports | algorithms/linear, algorithms/matrix, algorithms/order |
+| `algorithms/linear.ts` | Mapping, zipping, reduction and scan | core, math |
+| `algorithms/matrix.ts` | Dense and tiled matrix operations | core, algorithms/linear |
+| `algorithms/order.ts` | Filtering and sorting | core, algorithms/linear |
+| `memory.mojo` | MAX context, allocation and device layout | none |
+| `transfer.mojo` | MAX pinned storage and device copy operations | memory |
+| `schedule.mojo` | MAX event, clock, fault and graph operations | memory |
+
+### 3.3 Opaque handle observations
+
+A handle has no Tsonic fields. Keep NativeQueue, NativeBuffer, Graph,
+Point and allocation identity opaque. Return the physical device number
+with queue properties. Read viewRange once per operation where possible.
+It supplies home, allocation, start and count from the encoded view.
+Read the graph home from the graph. Obtain the clock flag and device
+from pointInfo. Never accept a separately supplied stream for a graph or
+a caller-supplied clock flag on an existing mark. These observations read
+immutable host metadata. They never submit work.
+
+Pin is an owner of typed storage. Keep its element ownership private.
+Mark.until starts both observations before it moves each task to await.
+The pool owns both pending events even if the first observation fails.
+Check with opaque declarations and both same-stream and cross-stream
+code reachable. Do not relax the external class or ownership checks.
+
+### 3.4 MAX operations behind the shared host
+
+Supply the 34 functions of common/contracts/gpu.json once. Remove the
+old native public entry points, loop jobs, staging class, feature names,
+copy route selection, interval arithmetic, replay policy and formatted
+device errors. Keep ordinary MAX functions for review until the target
+can project each binding. Do not add a runtime key. Use typed fields
+for the physical results. The writer must check their shapes.
+
+* memory.mojo supplies deviceCount, openQueue, properties, canReach,
+  capacity, room, subview, allocate, zero and viewRange. Cache physical
+  attributes at open. Keep the real stream and allocation identities
+  through a part. The count is in elements. Do no pointer arithmetic
+  on an empty part. Guard the byte product at the layout boundary.
+  Retain foreign submitting contexts until storage retirement. A
+  recorded operand stays with its graph. Device Note, View and Room
+  carry only kernel arguments.
+* transfer.mojo supplies pin, clonePin, snapshot, pinnedLoad, pinnedStore,
+  materialize, materializeInto, sendPin, readPin, enablePeer, order,
+  blit and repeat. Keep one typed length with pinned bytes. Access an
+  element only inside the pin. Copy back only after observation. Use
+  the selected context for an upload and retain submitted pins even
+  when a later checkpoint fails. Freeze a recorded upload once into
+  device storage. Use a byte kernel for a recorded copy or repeated
+  element. Use device memset for a single byte where possible.
+* schedule.mojo supplies recording, checkpoint, pointInfo, depend,
+  claim, synchronize, capture, graphHome, replayGraph, transferFaults
+  and clearFaults. At checkpoint record a device event after the
+  optional hardware timestamp and pending fault transfer. Keep the
+  ordered snapshots and submitted pins in the stream until claim.
+  Detach only the prefix through this point. The worker owns the
+  event, completed bytes and source names. Never send a program handle.
+  Synchronize an abandoned claim before freeing storage. Return the
+  raw first code, text of its place and optional timestamp. The scoped
+  builder calls the closure once and clears its context on either
+  exit. Propagate the original closure failure. Keep captured storage
+  and the graph through replay. Transfer the raw fault slot and source
+  places only when requested by the shared replay sequence.
+
+Check all names, argument counts, owned results, library imports and
+a concrete specialization against MAX 26.8 and Mojo 1.3. Check the
+host cases with the shared compiler. A host-only compile cannot prove
+device execution, the writer link or correct ordering on real streams.
+
+### Memory, ordering and errors
 
 A buffer of Plain T owns aligned device storage in the target layout.
 Allocation checks the byte count before multiplying. The public count comes from the native view alone. Count, part start
@@ -236,7 +482,7 @@ An empty operation accesses no operand and submits no kernel.
   level. A tail with no right run keeps its left value.
   The group size is a power of two up to 128 lanes, bounded by the x
   dimension, total thread limit and available shared bytes. The private
-  `capacity` operation in memory reports how many elements of the selected
+  `capacity` operation in platform:gpu reports how many elements of the selected
   native layout fit those bytes. Use the two-element operation if a tile
   does not fit. Tiles keep the same pairwise grouping as the two-element
   operation, including for floating point. Use a single workspace for the
@@ -309,6 +555,16 @@ the published files in `node_modules/@tsonic/gpu` for both targets.
 The Mojo fixture links the selected compiler, standard library and MAX.
 Its conda records describe the minimum native versions from the package.
 The separate installation trial exercises real Pixi resolution.
+
+For a GeForce GTX 1070 (Pascal, `sm_61`), the assembler bundled with
+Mojo 1.3.0 rejects the GPU name. Use CUDA 12.9.86 `ptxas` for this card.
+The Python wheel `nvidia-cuda-nvcc-cu12==12.9.86` provides it under
+`nvidia/cuda_nvcc/bin`. Set `CUDA_HOME` to the directory containing
+that `bin` directory. Before building the clients, select the executable
+for Mojo and check its version.
+
+    export MODULAR_NVPTX_COMPILER_PATH="$CUDA_HOME/bin/ptxas"
+    "$MODULAR_NVPTX_COMPILER_PATH" --version
 
 `test/support/run.mjs` builds against the installed package and checks
 status, result and diagnostic. `test/support/structure.mjs` checks file

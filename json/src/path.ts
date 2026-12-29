@@ -1,8 +1,9 @@
+import { fromCode, slice, start } from "common:text";
 export const maxDepth: uint32 = 1000;
 export const depthMessage: string = "nested more than 1000 deep";
 
 function hex(n: uint32): string {
-    const digit = string.fromCode(n < 10 ? 48 + n : 87 + n);
+    const digit = fromCode(n < 10 ? 48 + n : 87 + n);
     if (digit === null) throw new Error("A JSON escape digit must be ASCII");
     return digit;
 }
@@ -16,14 +17,14 @@ export function quote(s: string): string {
 
 export function appendEscaped(text: mut<string>, s: string): void {
     text += '"';
-    let from = s.start;
+    let from = s.start();
     let at = from;
     while (true) {
-        const c = at.code;
+        const c = at.code();
         const next = at.next();
         if (c === null || next === null) break;
         if (c < 32 || c === 34 || c === 92) {
-            if (from !== at) text += s.slice(from, at);
+            if (from.compare(at) !== 0) text += s.slice(from, at);
             if (c === 34) text += '\\"';
             else if (c === 92) text += '\\\\';
             else if (c === 10) text += '\\n';
@@ -36,15 +37,15 @@ export function appendEscaped(text: mut<string>, s: string): void {
         }
         at = next;
     }
-    if (from !== at) text += s.slice(from, at);
+    if (from.compare(at) !== 0) text += s.slice(from, at);
     text += '"';
 }
 
 export function field(name: string): string {
     let first = true;
     for (const c of name) {
-        if (!(c === 95 || c === 36 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
-            || (!first && c >= 48 && c <= 57))) return "[" + quote(name) + "]";
+        if (!(c.code === 95 || c.code === 36 || (c.code >= 65 && c.code <= 90) || (c.code >= 97 && c.code <= 122)
+            || (!first && c.code >= 48 && c.code <= 57))) return "[" + quote(name) + "]";
         first = false;
     }
     return first ? '[""]' : "." + name;

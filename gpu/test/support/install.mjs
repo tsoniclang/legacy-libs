@@ -33,17 +33,25 @@ export async function nativeRecords(project, library) {
 }
 
 async function place(project, source) {
-    const { name, files, version } = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
+    const { name, files, version, private: internal } = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
     const destination = join(project, "node_modules", name);
     await mkdir(dirname(destination), { recursive: true });
     await mkdir(destination);
-    for (const path of ["package.json", "LICENSE", ...files]) {
+    const license = join(source, "LICENSE");
+    const origin = internal && !existsSync(license) ? join(source, "../LICENSE") : license;
+    await cp(origin, join(destination, "LICENSE"));
+    for (const path of ["package.json", ...files]) {
         await cp(join(source, path), join(destination, path), { recursive: true });
     }
     return { name, version };
 }
 
 export async function install(project, targets = ["js", "mojo"]) {
+    await place(project, process.env.TSONIC_COMMON ?? resolve(root, "../common"));
+    for (const target of targets) {
+        if (target !== "js" && target !== "mojo") throw new Error("Unsupported GPU target " + target);
+        await place(project, resolve(root, "../platform-" + target));
+    }
     await place(project, process.env.TSONIC_SIMD ?? resolve(root, "../simd"));
     const { name, version } = await place(project, root);
     const file = join(project, "package.json");

@@ -1,4 +1,6 @@
-export class Float8 implements Plain, ImplicitlyCopyable {
+import { Copy, Plain } from "lang:capabilities";
+
+export class Float8 implements Plain, Copy {
     readonly bits: uint8;
 
     constructor(bits: uint8) {
@@ -44,7 +46,7 @@ export class Float8 implements Plain, ImplicitlyCopyable {
     }
 }
 
-export class Int4x2 implements Plain, ImplicitlyCopyable {
+export class Int4x2 implements Plain, Copy {
     readonly bits: uint8;
 
     constructor(bits: uint8) {

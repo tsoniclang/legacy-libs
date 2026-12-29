@@ -6,17 +6,12 @@ Use Node 26.13.1 or later in the 26 series on Linux x64 with glibc 2.38 or later
 
 [Tsonic 0.3.0](https://github.com/tsoniclang/tsonic/blob/main/docs/handbook/reference/targets.md#which-features-can-i-use) supports `@tsonic/memory` on JavaScript, Mojo, C# and Rust.
 
-After installing the npm package, complete the native setup for your target.
-
-- [C#](https://github.com/tsoniclang/tsonic/blob/main/docs/handbook/csharp/libraries.md) requires `dotnet add reference node_modules/@tsonic/memory/memory.csproj` and `dotnet restore`.
-- [Rust](https://github.com/tsoniclang/tsonic/blob/main/docs/handbook/rust/libraries.md) requires `cargo add --path node_modules/@tsonic/memory` and `cargo fetch`.
-
 ```ts
 import { unfilled, unfilledArray } from "@tsonic/memory";
 
 export function example(): int32 {
     let page = unsafe(() => unfilled<uint8>(4096));
-    for (let i: uint32 = 0; i < page.count; i += 1) page[i] = uint8(i % 256);
+    for (let i: uint32 = 0; i < page.len(); i += 1) page[i] = uint8(i % 256);
     let pair = unsafe(() => unfilledArray<int32, 2>());
     pair[0] = int32(page[20]);
     pair[1] = int32(page[22]);
